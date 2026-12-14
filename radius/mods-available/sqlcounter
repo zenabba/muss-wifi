@@ -1,0 +1,39 @@
+# MUSS Wi-Fi — compteurs de temps (remplace /etc/freeradius/3.0/mods-available/sqlcounter)
+#
+# muss_consumed : « temps consommé » (forfaits 1 h, 3 h). Compteur cumulé jamais remis à zéro.
+#   radcheck : Max-All-Session := <secondes>   → refus quand la somme des sessions l'atteint,
+#   sinon Session-Timeout = temps restant.
+#
+# muss_fixed : « durée fixe depuis la 1re connexion » (Journée, Semaine, Mois).
+#   radcheck : Expire-After := <secondes>      → refus quand (maintenant - 1re connexion) l'atteint.
+#
+# « Ajouter du temps » dans la plateforme augmente simplement ces valeurs dans radcheck.
+
+sqlcounter muss_consumed {
+	sql_module_instance = sql
+	dialect = mysql
+
+	counter_name = Max-All-Session-Time
+	check_name = Max-All-Session
+	reply_name = Session-Timeout
+
+	key = User-Name
+	reset = never
+
+	query = "SELECT IFNULL(SUM(acctsessiontime), 0) FROM radacct WHERE username = '%{${key}}'"
+}
+
+sqlcounter muss_fixed {
+	sql_module_instance = sql
+	dialect = mysql
+
+	counter_name = Expire-After-Initial-Login
+	check_name = Expire-After
+	reply_name = Session-Timeout
+
+	key = User-Name
+	reset = never
+
+	# Dates de radacct en UTC (MySQL et serveur réglés en UTC).
+	query = "SELECT IFNULL(TIMESTAMPDIFF(SECOND, MIN(acctstarttime), UTC_TIMESTAMP()), 0) FROM radacct WHERE username = '%{${key}}'"
+}

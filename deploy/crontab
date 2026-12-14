@@ -1,0 +1,8 @@
+# MUSS Wi-Fi — tâches automatiques (installé pour l'utilisateur www-data par install.sh : crontab -u www-data)
+# Chaque tâche enregistre son dernier passage ; le SuperAdmin est alerté si l'une s'arrête.
+* * * * *    php /var/www/muss-wifi/bin/cron.php payments  >> /var/www/muss-wifi/storage/logs/cron.log 2>&1
+* * * * *    php /var/www/muss-wifi/bin/cron.php router    >> /var/www/muss-wifi/storage/logs/cron.log 2>&1
+*/5 * * * *  php /var/www/muss-wifi/bin/cron.php sms       >> /var/www/muss-wifi/storage/logs/cron.log 2>&1
+*/5 * * * *  php /var/www/muss-wifi/bin/cron.php expire    >> /var/www/muss-wifi/storage/logs/cron.log 2>&1
+*/10 * * * * php /var/www/muss-wifi/bin/cron.php sessions  >> /var/www/muss-wifi/storage/logs/cron.log 2>&1
+*/15 * * * * php /var/www/muss-wifi/bin/cron.php stats     >> /var/www/muss-wifi/storage/logs/cron.log 2>&1

@@ -1,0 +1,94 @@
+# MUSS Wi-Fi — serveur virtuel FreeRADIUS (copié dans /etc/freeradius/3.0/sites-available/muss,
+# activé à la place de « default »). Le pare-feu (ufw) n'ouvre 1812/1813 que sur l'interface Tailscale.
+
+server muss {
+
+listen {
+	type = auth
+	ipaddr = *
+	port = 1812
+	limit {
+		max_connections = 16
+		lifetime = 0
+		idle_timeout = 30
+	}
+}
+
+listen {
+	type = acct
+	ipaddr = *
+	port = 1813
+}
+
+authorize {
+	preprocess
+
+	# Le code est l'identifiant ET le mot de passe ; pfSense envoie du PAP.
+	muss_too_many_tries
+
+	# Lit radcheck / radreply / radgroupcheck / radgroupreply (ticket + groupe du forfait).
+	sql
+
+	# Ticket désactivé (suspendu, expiré, remboursé) : Auth-Type := Reject + Reply-Message en base.
+	muss_simultaneous
+
+	# Illimité « jusqu'à une date » (Expiration) et heures d'ouverture / du forfait (Login-Time).
+	# Ces deux modules refusent sans message : on pose le message français ici.
+	expiration {
+		reject = 10
+		userlock = 10
+	}
+	if (reject || userlock) {
+		update reply {
+			&Reply-Message := "Ce ticket a expiré."
+		}
+		reject
+	}
+	logintime {
+		reject = 10
+		userlock = 10
+	}
+	if (reject || userlock) {
+		muss_closed_message
+		reject
+	}
+
+	# Temps consommé (Max-All-Session) et durée fixe (Expire-After) → Session-Timeout = reste.
+	muss_consumed
+	muss_fixed
+
+	pap
+}
+
+authenticate {
+	Auth-Type PAP {
+		pap
+	}
+}
+
+preacct {
+	preprocess
+	acct_unique
+}
+
+accounting {
+	# Début, mises à jour (toutes les 5 min) et fin de session → radacct.
+	sql
+	attr_filter.accounting_response
+}
+
+session {
+}
+
+post-auth {
+	# Journal des connexions (radpostauth) ; mot de passe = code, inutile de le stocker deux fois.
+	sql
+
+	Post-Auth-Type REJECT {
+		muss_reject_message
+		sql
+		attr_filter.access_reject
+	}
+}
+
+}

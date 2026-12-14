@@ -1,0 +1,48 @@
+# MUSS Wi-Fi — module SQL de FreeRADIUS 3 (copié dans /etc/freeradius/3.0/mods-available/sql par deploy/install.sh)
+# Les valeurs __RADIUS_DB_*__ sont remplacées à l'installation.
+
+sql {
+	dialect = "mysql"
+	driver = "rlm_sql_${dialect}"
+
+	mysql {
+		warnings = auto
+	}
+
+	server = "127.0.0.1"
+	port = 3306
+	login = "__RADIUS_DB_USER__"
+	password = "__RADIUS_DB_PASS__"
+	radius_db = "__RADIUS_DB_NAME__"
+
+	acct_table1 = "radacct"
+	acct_table2 = "radacct"
+	postauth_table = "radpostauth"
+	authcheck_table = "radcheck"
+	groupcheck_table = "radgroupcheck"
+	authreply_table = "radreply"
+	groupreply_table = "radgroupreply"
+	usergroup_table = "radusergroup"
+
+	delete_stale_sessions = yes
+
+	pool {
+		start = ${thread[pool].start_servers}
+		min = ${thread[pool].min_spare_servers}
+		max = ${thread[pool].max_servers}
+		spare = ${thread[pool].max_spare_servers}
+		uses = 0
+		retry_delay = 30
+		lifetime = 0
+		idle_timeout = 60
+	}
+
+	# Les pfSense des sites sont déclarés dans la table nas (écran « Sites et intégrations »).
+	# Relire après un changement : systemctl restart freeradius
+	read_clients = yes
+	client_table = "nas"
+
+	group_attribute = "SQL-Group"
+
+	$INCLUDE ${modconfdir}/${.:name}/main/${dialect}/queries.conf
+}

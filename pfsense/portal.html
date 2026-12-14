@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wi-Fi MUSS</title>
+<!--
+  Page de connexion du portail captif pfSense (Services > Captive Portal > zone > Portal page contents).
+  À téléverser aussi comme « Auth error page contents » : pfSense y remplace $PORTAL_MESSAGE$ par le
+  Reply-Message de FreeRADIUS (« Ce code n'existe pas… », « Le temps de ce ticket est épuisé… »).
+
+  AVANT DE TÉLÉVERSER, remplacez les 2 valeurs ci-dessous (dans le <script>) :
+    PLATFORM_URL : adresse HTTPS de la plateforme (doit figurer dans les Allowed Hostnames)
+    NAS_ID       : NAS-Identifier du site (écran SuperAdmin > Sites et intégrations)
+-->
+<style>
+  *{box-sizing:border-box}body{margin:0;background:#f1f6f4;color:#0e2a1f;font-family:"Segoe UI",system-ui,-apple-system,Roboto,Arial,sans-serif}
+  .w{max-width:480px;margin:0 auto;min-height:100vh;display:flex;flex-direction:column}
+  .hero{background:#023a24;color:#fff;padding:28px 20px 64px}.hero h1{font-size:34px;font-weight:800;margin:18px 0 0}
+  .logo{display:inline-flex;flex-direction:column;background:#fff;border-radius:14px;padding:10px 14px;color:#023a24;font-weight:900;line-height:1}.logo small{font-weight:400;font-size:12px}
+  .tabs{display:grid;grid-template-columns:1fr 1fr;gap:6px;background:#fff;border-radius:16px;padding:6px;margin:-40px 16px 16px;box-shadow:0 6px 20px rgba(2,58,36,.08)}
+  .tabs a,.tabs span{display:block;text-align:center;border-radius:12px;padding:14px;font-weight:700;color:#023a24;text-decoration:none}.tabs span{background:#023a24;color:#fff}
+  .card{background:#fff;border-radius:16px;padding:18px;margin:0 16px 12px}
+  label{display:block;font-weight:800;margin-bottom:8px;font-size:17px}
+  input[type=text]{width:100%;border:2px solid #c9e8da;border-radius:12px;padding:14px;font-size:20px;letter-spacing:1px;text-transform:uppercase}
+  button{display:block;width:100%;border:0;border-radius:16px;padding:17px;font-weight:800;font-size:18px;background:#00834f;color:#fff;margin-top:12px;cursor:pointer}
+  .err{color:#a3261f;font-weight:600;margin:10px 0 0}.err:empty{display:none}
+  .hint{color:#5b6b64;font-size:15px;line-height:1.45}
+  .help{text-align:center;color:#5b6b64;padding:22px 16px;font-size:15px;margin-top:auto}.help a{color:#00834f;font-weight:700}
+</style>
+</head>
+<body>
+<div class="w">
+  <header class="hero"><span class="logo">MUSS<small>Digital</small></span><h1>Wi-Fi MUSS</h1></header>
+  <nav class="tabs"><a id="buy" href="#">Acheter</a><span>J’ai un code</span></nav>
+
+  <form class="card" method="post" action="$PORTAL_ACTION$" id="f">
+    <label for="code">Votre code</label>
+    <input type="text" id="code" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" placeholder="MUSS-XXXX-XXXX" required>
+    <p class="err" id="err">$PORTAL_MESSAGE$</p>
+    <input type="hidden" name="auth_user" id="u">
+    <input type="hidden" name="auth_pass" id="p">
+    <input type="hidden" name="zone" value="$PORTAL_ZONE$">
+    <input type="hidden" name="redirurl" value="$PORTAL_REDIRURL$">
+    <input type="hidden" name="accept" value="Continue">
+    <button type="submit">Se connecter</button>
+    <p class="hint">Pas encore de code ? Touchez « Acheter » : vous payez par Orange Money ou MTN Mobile Money et recevez votre code tout de suite.</p>
+  </form>
+  <div class="card hint"><strong>Code oublié ?</strong> Il a été envoyé par SMS au numéro qui a payé. Sinon, l’agence peut vous le renvoyer.</div>
+
+  <footer class="help">Aide : <a id="wa" href="#">WhatsApp</a></footer>
+</div>
+<script>
+  var PLATFORM_URL = 'https://wifi.example.com';   // ← à remplacer
+  var NAS_ID = 'muss-site1';                        // ← à remplacer
+  var WHATSAPP = '237655669575';
+
+  (function () {
+    var q = function (id) { return document.getElementById(id); };
+    // pfSense laisse le texte $PORTAL_MESSAGE$ tel quel quand il n'y a pas de message.
+    if (q('err').textContent.indexOf('PORTAL_MESSAGE') !== -1) { q('err').textContent = ''; }
+    q('wa').href = 'https://wa.me/' + WHATSAPP;
+    q('wa').textContent = '+' + WHATSAPP + ' (WhatsApp)';
+    q('buy').href = PLATFORM_URL + '/?site=' + encodeURIComponent(NAS_ID)
+      + '&portal=' + encodeURIComponent(q('f').getAttribute('action'))
+      + '&zone=' + encodeURIComponent(document.querySelector('[name=zone]').value)
+      + '&redirurl=' + encodeURIComponent(document.querySelector('[name=redirurl]').value);
+    // Code pré-rempli depuis la plateforme (bouton « Entrer mon code ») : ?code=...
+    var m = /[?&]code=([A-Za-z0-9-]+)/.exec(location.search);
+    if (m) { q('code').value = m[1]; }
+    q('f').addEventListener('submit', function (e) {
+      var code = q('code').value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (code.length < 8) { e.preventDefault(); q('err').textContent = 'Ce code n’existe pas. Vérifiez-le ou contactez l’agence.'; return; }
+      // Le code sert d'identifiant ET de mot de passe.
+      q('u').value = code;
+      q('p').value = code;
+    });
+  })();
+</script>
+</body>
+</html>

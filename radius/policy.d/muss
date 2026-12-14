@@ -1,0 +1,95 @@
+# MUSS Wi-Fi — politiques de décision (copié dans /etc/freeradius/3.0/policy.d/muss)
+# Appelées depuis radius/sites-available/muss.
+
+#
+# 1. Trop d'essais : un appareil (Calling-Station-Id = MAC) qui a tapé N codes inconnus
+#    en M minutes est refusé. N et M viennent des règles de la plateforme (valeurs globales).
+#
+muss_too_many_tries {
+	if (&Calling-Station-Id) {
+		if ("%{sql:SELECT IF(COUNT(*) >= COALESCE((SELECT CAST(s.value AS UNSIGNED) FROM settings s WHERE s.site_id = 0 AND s.key = 'code_max_failures'), 5), 1, 0) FROM auth_failures WHERE mac = '%{Calling-Station-Id}' AND created_at > UTC_TIMESTAMP() - INTERVAL COALESCE((SELECT CAST(s.value AS UNSIGNED) FROM settings s WHERE s.site_id = 0 AND s.key = 'code_lock_minutes'), 10) MINUTE}" == 1) {
+			update reply {
+				&Reply-Message := "Trop d'essais. Réessayez dans %{sql:SELECT COALESCE((SELECT CAST(s.value AS UNSIGNED) FROM settings s WHERE s.site_id = 0 AND s.key = 'code_lock_minutes'), 10)} minutes."
+			}
+			update control {
+				&Tmp-String-9 := "too_many_tries"
+			}
+			reject
+		}
+	}
+}
+
+#
+# 2. Nombre d'appareils (Simultaneous-Use, porté par le forfait ou par le ticket).
+#    On compte les sessions ouvertes du code SUR D'AUTRES APPAREILS : la réauthentification
+#    de pfSense (toutes les minutes) ne doit pas refuser l'appareil déjà connecté.
+#
+muss_simultaneous {
+	if (&control:Simultaneous-Use) {
+		update request {
+			&Tmp-Integer-0 := "%{sql:SELECT COUNT(*) FROM radacct WHERE username = '%{User-Name}' AND acctstoptime IS NULL AND callingstationid <> '%{%{Calling-Station-Id}:-?}'}"
+		}
+		if (&request:Tmp-Integer-0 >= &control:Simultaneous-Use) {
+			update reply {
+				&Reply-Message := "Ce ticket est déjà connecté sur un autre appareil."
+			}
+			reject
+		}
+	}
+}
+
+#
+# 3. Refus : message lisible en français (affiché par portal.html via $PORTAL_MESSAGE$),
+#    et comptage des codes inconnus pour la limite d'essais.
+#
+muss_reject_message {
+	if (&control:Tmp-String-9 == "too_many_tries") {
+		# Message déjà posé, on ne compte pas cet essai.
+	}
+	elsif (!&reply:Reply-Message) {
+		if ("%{sql:SELECT COUNT(*) FROM radcheck WHERE username = '%{User-Name}'}" == 0) {
+			update reply {
+				&Reply-Message := "Ce code n'existe pas. Vérifiez-le ou contactez l'agence."
+			}
+			"%{sql:INSERT INTO auth_failures (mac, username, created_at) VALUES ('%{%{Calling-Station-Id}:-?}', '%{User-Name}', UTC_TIMESTAMP())}"
+		}
+		elsif ("%{sql:SELECT COUNT(*) FROM radcheck WHERE username = '%{User-Name}' AND attribute = 'NAS-Identifier' AND '%{%{NAS-Identifier}:-?}' NOT REGEXP value}" > 0) {
+			update reply {
+				&Reply-Message := "Ce code n'est pas valable sur ce site."
+			}
+		}
+		else {
+			update reply {
+				&Reply-Message := "Code refusé. Contactez l'agence."
+			}
+		}
+	}
+	elsif (&reply:Reply-Message =~ /usage time has been reached/) {
+		if (&control:Expire-After) {
+			update reply {
+				&Reply-Message := "Ce ticket a expiré le %{sql:SELECT DATE_FORMAT(MIN(acctstarttime) + INTERVAL %{control:Expire-After} SECOND + INTERVAL 1 HOUR, '%%d/%%m/%%Y à %%H:%%i') FROM radacct WHERE username = '%{User-Name}'}."
+			}
+		}
+		else {
+			update reply {
+				&Reply-Message := "Le temps de ce ticket est épuisé. Achetez un nouveau forfait."
+			}
+		}
+	}
+}
+
+#
+# 4. Hors des heures d'ouverture (Login-Time du forfait, ex. Al0600-2300).
+#
+muss_closed_message {
+	if (&control:Login-Time =~ /([0-9]{2})([0-9]{2})-([0-9]{2})([0-9]{2})/) {
+		update reply {
+			&Reply-Message := "Le Wi-Fi est ouvert de %{1}:%{2} à %{3}:%{4}."
+		}
+	}
+	else {
+		update reply {
+			&Reply-Message := "Le Wi-Fi est fermé à cette heure-ci."
+		}
+	}
+}

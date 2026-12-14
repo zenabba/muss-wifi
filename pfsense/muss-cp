@@ -1,0 +1,119 @@
+#!/usr/local/bin/php -f
+<?php
+/*
+ * MUSS Wi-Fi — commandes de la plateforme sur le pfSense (à installer dans /usr/local/sbin/muss-cp, chmod 755).
+ *
+ * Appelé UNIQUEMENT par SSH avec la clé dédiée, restreinte dans authorized_keys :
+ *   command="/usr/local/sbin/muss-cp",no-port-forwarding,no-X11-forwarding,no-agent-forwarding,no-pty ssh-ed25519 AAAA... muss-platform
+ * La commande demandée arrive dans $SSH_ORIGINAL_COMMAND ; tout ce qui n'est pas listé ici est refusé.
+ *
+ * Réponse : une ligne JSON {"ok":bool,"message":"...","output":"..."}.
+ *
+ * ⚠ À VALIDER sur pfSense Plus 26.07 (fonctions internes du portail captif) avant la mise en service :
+ *   - captiveportal_read_db(), captiveportal_disconnect_client()
+ *   - config_get_path()/config_set_path(), captiveportal_passthrumac_configure_entry()
+ */
+
+require_once('config.inc');
+require_once('functions.inc');
+require_once('captiveportal.inc');
+require_once('interfaces.inc');
+require_once('util.inc');
+
+// Zone du portail captif (Services > Captive Portal), en minuscules.
+$ZONE = 'muss';
+
+function reply(bool $ok, string $message = '', string $output = ''): void
+{
+    echo json_encode(['ok' => $ok, 'message' => $message, 'output' => $output]), "\n";
+    exit($ok ? 0 : 1);
+}
+
+$raw = getenv('SSH_ORIGINAL_COMMAND') ?: implode(' ', array_slice($argv, 1));
+$args = preg_split('/\s+/', trim((string) $raw));
+foreach ($args as $a) {
+    if (!preg_match('/^[A-Za-z0-9:._-]{0,64}$/', $a)) {
+        reply(false, 'Argument refusé');
+    }
+}
+$action = $args[0] ?? '';
+
+global $cpzone, $cpzoneid;
+$cpzone = $ZONE;
+$cpzoneid = config_get_path("captiveportal/{$cpzone}/zoneid");
+if ($cpzoneid === null && !in_array($action, ['ping', 'stats', 'backup', 'reboot'], true)) {
+    reply(false, "Zone de portail captif « {$ZONE} » introuvable");
+}
+
+function normalize_mac(string $mac): string
+{
+    return strtolower(str_replace('-', ':', $mac));
+}
+
+switch ($action) {
+    case 'ping':
+        reply(true, 'pong');
+
+    case 'disconnect':
+        // disconnect <code> [mac] : ferme les sessions de ce code (de cet appareil si la MAC est donnée).
+        $user = $args[1] ?? '';
+        $mac = isset($args[2]) ? normalize_mac($args[2]) : null;
+        $n = 0;
+        foreach (captiveportal_read_db() as $c) {
+            if (strcasecmp($c['username'], $user) === 0 && ($mac === null || normalize_mac((string) $c['mac']) === $mac)) {
+                captiveportal_disconnect_client($c['sessionid'], 6, 'ADMIN DISCONNECT');
+                $n++;
+            }
+        }
+        reply(true, "$n session(s) fermée(s)");
+
+    case 'disconnect-all':
+        $n = 0;
+        foreach (captiveportal_read_db() as $c) {
+            captiveportal_disconnect_client($c['sessionid'], 6, 'ADMIN DISCONNECT');
+            $n++;
+        }
+        reply(true, "$n session(s) fermée(s)");
+
+    case 'block':
+    case 'unblock':
+        $mac = normalize_mac($args[1] ?? '');
+        if (!preg_match('/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/', $mac)) {
+            reply(false, 'MAC invalide');
+        }
+        $path = "captiveportal/{$cpzone}/passthrumac";
+        $list = array_values(array_filter(config_get_path($path, []), fn($e) => normalize_mac($e['mac'] ?? '') !== $mac));
+        if ($action === 'block') {
+            $entry = ['action' => 'block', 'mac' => $mac, 'descr' => 'MUSS : bloqué depuis la plateforme'];
+            $list[] = $entry;
+        }
+        config_set_path($path, $list);
+        write_config("MUSS : {$action} {$mac}");
+        captiveportal_passthrumac_configure(); // recharge les règles MAC de la zone
+        reply(true, $action === 'block' ? 'Appareil bloqué' : 'Appareil débloqué');
+
+    case 'reboot':
+        mwexec_bg('/etc/rc.reboot');
+        reply(true, 'Redémarrage lancé');
+
+    case 'backup':
+        reply(true, 'Configuration', base64_encode((string) file_get_contents('/cf/conf/config.xml')));
+
+    case 'stats':
+        // Débit WAN mesuré sur 1 seconde.
+        $wan = get_real_interface('wan');
+        $a = pfSense_get_interface_stats($wan);
+        sleep(1);
+        $b = pfSense_get_interface_stats($wan);
+        $boot = (int) preg_replace('/.*sec = (\d+).*/', '$1', (string) shell_exec('/sbin/sysctl -n kern.boottime'));
+        reply(true, 'stats', json_encode([
+            'down_bps' => max(0, ($b['inbytes'] - $a['inbytes']) * 8),
+            'up_bps' => max(0, ($b['outbytes'] - $a['outbytes']) * 8),
+            'uptime' => $boot ? time() - $boot : null,
+            'version' => trim((string) @file_get_contents('/etc/version')),
+            'clients' => count(captiveportal_read_db()),
+        ]));
+
+    default:
+        reply(false, 'Commande inconnue');
+}

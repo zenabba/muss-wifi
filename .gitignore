@@ -1,0 +1,7 @@
+.env
+/storage/logs/*
+!/storage/logs/.gitkeep
+/storage/keys/
+*.log
+.DS_Store
+Thumbs.db
